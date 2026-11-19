@@ -12,8 +12,9 @@ How, with documented APIs only: Windows lets a process move only its own windows
 (IVirtualDesktopManager::MoveWindowToDesktop), and an owned window always lives on its owner's desktop. So the daemon
 makes one small window of its own ("aite automation windows"), moves it to the target desktop, and makes itself the
 owner of every top-level window of the automation Chromes (the one on chrome-profile/, and the ones live.py starts,
-found the same way watchdog.py finds them). It polls a few times a second, so a new window shows on the user's desktop
-for a fraction of a second at most. A new window is hidden while it is moved and shown again
+recognised by the same command-line marks watchdog.py uses). Every tick (~8 a second) it lists the visible Chrome
+windows and checks each window's process once, cached, so a new window shows on the user's desktop for a fraction of a
+second at most. (Listing every process each time took 3.6-3.9 s and left new windows there for 4-8 s.) A new window is hidden while it is moved and shown again
 without being activated, so it never takes the keyboard focus with it (Windows switches desktops to follow the focused
 window). The tools also open their windows without activating them.
 
@@ -170,6 +171,54 @@ def automation_pids():
     return out
 
 
+_SEEN = {}  # pid -> (create_time, is an automation browser process); a reused pid has a new create_time
+
+
+def is_automation(pid):
+    """Whether pid is an automation Chrome's browser process (chrome-profile/ or --aite-live), cached per process.
+    One psutil lookup the first time a pid is seen (~1-50 ms); listing every process instead took 3.6-3.9 s with
+    ~670 processes, so new windows sat on the user's desktop for 4-8 s before being moved."""
+    import psutil
+    try:
+        p = psutil.Process(pid)
+        ct = p.create_time()
+        hit = _SEEN.get(pid)
+        if hit and hit[0] == ct:
+            return hit[1]
+        cmd = p.cmdline()
+        line = " ".join(cmd)
+        ok = ((p.name() or "").lower() == "chrome.exe" and not any(a.startswith("--type=") for a in cmd)
+              and (PROFILE in line.lower() or LIVE_MARK in line))
+        if len(_SEEN) > 2000:
+            _SEEN.clear()
+        _SEEN[pid] = (ct, ok)
+        return ok
+    except Exception:
+        return False
+
+
+def automation_windows(extra_pids=()):
+    """Visible top-level windows of the automation Chromes and of extra_pids: windows first (a millisecond or two),
+    then the cached is_automation() per window process."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def cb(h, _):
+        if user32.IsWindowVisible(h):
+            pid = wt.DWORD()
+            user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value in extra_pids:
+                found.append(h)
+            else:
+                c = ctypes.create_unicode_buffer(64)
+                user32.GetClassNameW(h, c, 64)
+                if c.value.startswith("Chrome_WidgetWin") and is_automation(pid.value):
+                    found.append(h)
+        return True
+    user32.EnumWindows(cb, 0)
+    return found
+
+
 def chrome_windows(pids):
     """Visible top-level, unowned-or-ours windows of these processes."""
     found = []
@@ -244,7 +293,15 @@ def daemon():
     save()
     print(f"desk: holding automation windows on desktop {n}", flush=True)
     stop_flag = STATE + ".stop"
-    pids, tick, parked, hand_held = set(), 0, set(), {}  # hand_held: hwnd -> pid of windows held because parked
+    tick, parked, hand_held = 0, set(), {}  # hand_held: hwnd -> pid of windows held because parked
+    # Never touch the foreground window. Windows moves the USER to whatever desktop the foreground window is on:
+    # - a window Chrome opens itself activates 11-15 ms after it appears (SW_SHOWNOACTIVATE doesn't stop it); owned
+    #   by the anchor by then, that activation switched the user to the automation desktop;
+    # - hiding the foreground window makes Windows activate the next window in line, which can be one already held
+    #   here: measured, it switched the user for 26 s.
+    # live.py therefore opens its windows in the background (--no-startup-window + Target.createTarget background),
+    # like the Designer windows, and a window that is the foreground window anyway is left alone until it isn't.
+    fg_flagged = None
     try:
         while True:
             win32gui.PumpWaitingMessages()
@@ -253,7 +310,6 @@ def daemon():
                 break
             if tick % 8 == 0:
                 parked = parked_pids()
-                pids = automation_pids() | parked
                 for h, p in list(hand_held.items()):  # unparked (or its Chrome closed): hand the window back
                     if p not in parked:
                         if user32.IsWindow(h) and user32.GetWindow(h, 4) == anchor:
@@ -265,11 +321,17 @@ def daemon():
                 if get_desktop(mgr, anchor, ctypes.byref(g)) != 0:
                     move(mgr, anchor, ctypes.byref(target))
             n_before = len(held)
-            for h in chrome_windows(pids):
+            now, fg = time.time(), user32.GetForegroundWindow()
+            if fg and fg in held and fg != fg_flagged:  # should never happen; if it does, the user was switched
+                print(f"desk: WARNING held window {fg} became the foreground window: Windows may have switched the "
+                      f"user to desktop {n}", flush=True)
+            fg_flagged = fg if fg in held else None
+            for h in automation_windows(parked):  # every tick, ~1 ms
                 if user32.GetWindow(h, 4) in (None, 0):  # GW_OWNER: a top-level window nobody owns yet
-                    # Windows follows the focused window: moving it while it has the focus switches the user to the
-                    # other desktop. Hiding it first gives the focus back to what the user was in; it is then moved
-                    # and shown again without being activated.
+                    if h == fg:
+                        continue  # the user's foreground window: never hide or move it (see above)
+                    # Not the foreground window: hiding it moves no focus. It is hidden, owned, and shown again
+                    # without being activated.
                     user32.ShowWindow(h, 0)                    # SW_HIDE
                     user32.SetWindowLongPtrW(h, GWLP_HWNDPARENT, anchor)
                     user32.ShowWindow(h, 4)                    # SW_SHOWNOACTIVATE

@@ -312,7 +312,15 @@ class _Window:
         self._bs = self.browser.new_browser_cdp_session()
         self.ctx = self.browser.contexts[0]
         pages = [p for p in self.ctx.pages if not p.is_closed()]
-        page = pages[0] if pages else self.ctx.new_page()
+        if pages:
+            page = pages[0]
+        else:
+            # Chrome starts with no window (--no-startup-window): a window Chrome opens itself activates on launch,
+            # takes the user's keyboard focus and, once desk.py holds it, pulls the user to the automation desktop.
+            # A window created in the background never becomes the foreground window.
+            with self.ctx.expect_page(timeout=15000) as new:
+                self._bs.send("Target.createTarget", {"url": "about:blank", "newWindow": True, "background": True})
+            page = new.value
         for extra in pages[1:]:
             extra.close()
         page.set_viewport_size({"width": run.width, "height": run.height})
@@ -436,7 +444,7 @@ def keeper_main():
         w = max(520, sw // 3)
         args = [exe] + CHROME_ARGS + list(cfg.get("chrome_args") or []) + [
             f"--user-data-dir={prof}", "--remote-debugging-port=0", f"--window-position={x0 + (slot % 3) * ((sw - w) // 2)},{y0 + (slot // 3) * 40}",
-            f"--window-size={w},{min(sh, 1000)}", "about:blank"]
+            f"--window-size={w},{min(sh, 1000)}", "--no-startup-window"]  # the window comes later, in the background
         si = subprocess.STARTUPINFO()  # shown, never activated: the user's keyboard focus stays where it is
         si.dwFlags, si.wShowWindow = subprocess.STARTF_USESHOWWINDOW, 4  # SW_SHOWNOACTIVATE
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=si)
