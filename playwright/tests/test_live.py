@@ -126,17 +126,35 @@ def each(p, item):
     if "narrow" in item["path"]:
         shot = p.snap(os.path.join(TMP, "s.png"), full=True)
         return {"iw": p.evaluate("innerWidth"), "shot": os.path.getsize(shot)}
+    if "edge" in item["path"]:
+        # a breakpoint edge: at exactly 991 a max-width: 991px rule must apply (it didn't with display scaling)
+        from PIL import Image
+        r = p.evaluate("() => ({iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio, sw: document.documentElement.scrollWidth,"
+                       " sh: document.documentElement.scrollHeight, max: matchMedia('(max-width: 991px)').matches,"
+                       " min: matchMedia('(min-width: 991px)').matches})")
+        p.evaluate("() => scrollTo(0, 500)")
+        r["view"] = list(Image.open(p.snap(os.path.join(TMP, "v.png"))).size)
+        r["full"] = list(Image.open(p.snap(os.path.join(TMP, "f.png"), full=True)).size)
+        r["clip"] = list(Image.open(p.snap(os.path.join(TMP, "c.png"), clip={"x": 0, "y": 100, "width": 200, "height": 50})).size)
+        return r
     return 1
 
 
 s, err = run([{"path": U("/ok/goto"), "key": "goto"}, {"path": U("/ok/raise"), "key": "raise"},
-              {"path": U("/ok/evalto"), "key": "evalto"}, {"path": U("/ok/narrow"), "width": 390, "key": "narrow"}],
-             lambda p, item: each(p, item["key"] if item["key"] != "narrow" else item), windows=3)
+              {"path": U("/ok/evalto"), "key": "evalto"}, {"path": U("/ok/narrow"), "width": 390, "key": "narrow"},
+              {"path": U("/ok/edge"), "width": 991, "key": "edge"}],
+             lambda p, item: each(p, item["key"] if item["key"] not in ("narrow", "edge") else item), windows=3)
 R = s["results"]
 check("p.goto() in each raises LoadError with the status", R["goto"].get("v") == {"caught": 404}, R["goto"])
 check("an exception in each is that item's error", R["raise"].get("kind") == "each" and "boom in each" in R["raise"]["error"], R["raise"])
 check("p.evaluate raises after its timeout", "EVALUATE TIMEOUT" in R["evalto"].get("error", ""), R["evalto"])
 check("item width 390 lays out at 390 and snap writes a file", R["narrow"].get("v", {}).get("iw") == 390 and R["narrow"]["v"]["shot"] > 1000, R["narrow"])
+E = R["edge"].get("v", {})
+check("width 991: devicePixelRatio is exactly 1 and max-width: 991px applies", E.get("iw") == 991 and E.get("dpr") == 1 and E.get("max") and E.get("min"), R["edge"])
+sc = live.SHOT_SCALE
+near = lambda got, css: bool(got) and all(abs(g - c * sc) <= 1 for g, c in zip(got, css))  # Chrome rounds .5 up, round() to even
+check("snap at SHOT_SCALE: viewport, full page and clip", near(E.get("view"), [E.get("iw", 0), E.get("ih", 0)])
+      and near(E.get("full"), [E.get("sw", 0), E.get("sh", 0)]) and near(E.get("clip"), [200, 50]), E)
 
 
 # 5. a page that hangs its window is killed at per_page; the window reopens and the run goes on

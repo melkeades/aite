@@ -66,7 +66,13 @@ MEDIA = ["*.mp4*", "*.webm*", "*.mov*", "*.m3u8*", "*.ogv*"]
 # Never write to Webflow from a check: form posts, the API, the dashboard and the Designer are blocked in every window.
 WRITE_BLOCK = ["*://webflow.com/api/*", "*://*.webflow.com/api/*", "*://api.webflow.com/*", "*://webflow.com/dashboard*",
                "*.design.webflow.com*"]
-CHROME_ARGS = ["--mute-audio", "--no-first-run", "--no-default-browser-check", "--disable-accelerated-video-decode",
+# --force-device-scale-factor=1: with Windows display scaling (150% here) the viewport override left devicePixelRatio
+# at 1.0000000298, so the page was a hair wider than asked and `max-width: 991px` (767, 479) failed at exactly 991:
+# breakpoint-edge widths rendered the next layout up while innerWidth still read 991. Captures keep their old size
+# through SHOT_SCALE instead of the screen's scaling.
+SHOT_SCALE = 1.5
+CHROME_ARGS = ["--force-device-scale-factor=1",
+               "--mute-audio", "--no-first-run", "--no-default-browser-check", "--disable-accelerated-video-decode",
                "--autoplay-policy=user-gesture-required", "--disable-background-timer-throttling",
                "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                "--disable-features=CalculateNativeWinOcclusion", "--hide-crash-restore-bubble", MARK]
@@ -267,17 +273,21 @@ class Tab:
 
     def snap(self, path, full=False, clip=None, quality=None):
         """Capture through CDP. full=True: the whole document; clip={'x','y','width','height'} in document CSS px;
-        quality (1-100) writes JPEG, otherwise PNG. Returns the path."""
+        quality (1-100) writes JPEG, otherwise PNG. Images come out at SHOT_SCALE image px per CSS px (a clip's own
+        "scale" wins). Returns the path."""
         params = {"format": "jpeg" if quality else "png"}
         if quality:
             params["quality"] = quality
         if full:
             w, h = self.page.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
-            params.update(captureBeyondViewport=True, clip={"x": 0, "y": 0, "width": w, "height": h, "scale": 1})
+            params.update(captureBeyondViewport=True, clip={"x": 0, "y": 0, "width": w, "height": h, "scale": SHOT_SCALE})
         elif clip:
             vh = self.page.evaluate("innerHeight")
-            params["clip"] = dict(clip, scale=clip.get("scale", 1))
+            params["clip"] = dict(clip, scale=clip.get("scale", SHOT_SCALE))
             params["captureBeyondViewport"] = clip.get("height", 0) > vh
+        else:  # the viewport as it is now, scrollbar included, like a plain capture
+            x, y, w, h = self.page.evaluate("[scrollX, scrollY, innerWidth, innerHeight]")
+            params["clip"] = {"x": x, "y": y, "width": w, "height": h, "scale": SHOT_SCALE}
         data = self._cdp().send("Page.captureScreenshot", params)["data"]
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with open(path, "wb") as f:
