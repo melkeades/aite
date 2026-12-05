@@ -19,8 +19,8 @@ One word per mode, each a single token that does not turn up in ordinary task te
 - The word counts only in the user's own message, as a whole word, in any letter case. Inside pasted text, a file, a tool result or a quoted example it is data, not a choice.
 - It applies to the task in that message and to follow-ups on that task, until a message carries the other word.
 - Both words in one message: stop and ask which one.
-- No word at all: **async** (one agent, no concurrency), and the agent says so in one line. This default is a proposal; the alternative is to stop and ask every time.
-- The agent states the mode once at the start ("mode: wfsync"), so a wrong reading is visible before any work.
+- No word at all: **no mode**. The words are opt-in overrides; without one, every command runs with its own defaults (up to 3 Designer windows, several live windows) and the agent doesn't mention modes. (Changed 19 November 2026: the earlier default of `wfasync` silently made every ordinary task single-window, against the parallel defaults the skills and tools describe.)
+- When a word is given, the agent states the mode once at the start ("mode: wfsync"), so a wrong reading is visible before any work.
 
 ### What each mode obliges
 | | `wfasync` | `wfsync` |
@@ -32,9 +32,9 @@ One word per mode, each a single token that does not turn up in ordinary task te
 | If the task turns out bigger or smaller than the mode suits | finish in the chosen mode and say what the other mode would have changed | same |
 
 ### Built (14 November 2026)
-- **`router.py`**: `read_mode(message, previous)` reads the word (whole word, any case; pasted content, fenced blocks and quoted lines don't count; both words give no mode; no word gives the earlier mode of the task, else `wfasync`), and `windows_for(mode, asked, kind)` gives the window cap.
+- **`router.py`**: `read_mode(message, previous)` reads the word (whole word, any case; pasted content, fenced blocks and quoted lines don't count; both words give no mode; no word gives the earlier mode of the task, else no mode), and `windows_for(mode, asked, kind)` gives the window cap.
 - **`python wf.py mode "<message>" [--previous MODE]`**: the same reading from the command line, so the agent doesn't judge it.
-- **`--mode wfasync|wfsync`** (or `WF_MODE`) on `wf.py sync`, `set`, `qa`, `read` and `live`. `wfasync` forces one window and ignores a larger `--windows`; `wfsync` allows up to 3 Designer windows and the live cap. Each command prints the mode it runs in and logs it to `activity.log`. With no `--mode` the command runs as `wfasync`.
+- **`--mode wfasync|wfsync`** (or `WF_MODE`) on `wf.py sync`, `set`, `qa`, `read` and `live`. `wfasync` forces one window and ignores a larger `--windows`; `wfsync` allows up to 3 Designer windows and the live cap. Each command prints the mode it runs in and logs it to `activity.log`. With no `--mode` the command runs with its own defaults, uncapped.
 - **AGENTS.md**: the rule (read the word with `wf.py mode`, say it once, pass it on every command, never switch by yourself, subagents only under `wfsync` and never for Designer commands).
 - **`tests/test_router.py`**: 46 rows, all passing: 35 messages (positions, case, punctuation, lookalikes such as "sync the pages" and `wfsync.py`, pasted and fenced text, follow-ups, both words) and 11 window-cap and obligation checks.
 
@@ -152,5 +152,4 @@ Three layers of tests:
 3. **End to end**: the whole suite with the router, against two fixed policies (always async, always sync). The router should beat both overall and stay within a set margin of the measured best.
 
 ## Still open
-- What happens with no word: built as "default to `wfasync` and say so". Change it if a message with no word should stop and ask.
 - For phase 2 only: how close two plans' times must be before tokens decide, and what regret against the measured best is acceptable once the agent chooses.

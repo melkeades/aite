@@ -1,4 +1,4 @@
-"""router.py, phase 1 (manual mode): reading the mode word and capping the windows. Every row must pass: with the word
+"""router.py, phase 1 (manual, opt-in mode): reading the mode word and capping the windows. No word = no mode. Every row must pass: with the word
 given, the mode is exactly that word's mode. No browser, runs in a second.
 
     python tests/test_router.py"""
@@ -32,27 +32,27 @@ TABLE = [
     ("word followed by a full stop", "Do it with wfsync.", None, S, "word"),
     ("word followed by a question mark", "can you run this wfasync?", None, A, "word"),
     # no word
-    ("no word: default", "change the heading on /about", None, A, "default"),
-    ("no word, empty message", "", None, A, "default"),
+    ("no word: default", "change the heading on /about", None, None, "default"),
+    ("no word, empty message", "", None, None, "default"),
     ("no word, earlier wfsync kept", "now do the blog pages too", S, S, "previous"),
     ("no word, earlier wfasync kept", "and the footer", A, A, "previous"),
     ("a word overrides the earlier choice", "wfasync just fix this one button", S, A, "word"),
-    ("an unknown earlier value is ignored", "do it", "turbo", A, "default"),
+    ("an unknown earlier value is ignored", "do it", "turbo", None, "default"),
     # lookalikes that must not count
-    ("plain 'sync' is not a mode word", "sync the pages and tell me what changed", None, A, "default"),
-    ("plain 'async' is not a mode word", "is the async function in main.js broken?", None, A, "default"),
-    ("wf.py sync command text", "run python wf.py sync ca-nefi /blog", None, A, "default"),
-    ("part of a longer word", "the wfsyncing step is slow", None, A, "default"),
-    ("part of an identifier", "rename my_wfsync_flag in the config", None, A, "default"),
-    ("a file name", "open wfsync.py and read it", None, A, "default"),
-    ("a path", "look in docs/wfsync/notes.md", None, A, "default"),
-    ("a flag", "what does --wfsync do?", None, A, "default"),
-    ("a hyphenated name", "the wfsync-runner package", None, A, "default"),
+    ("plain 'sync' is not a mode word", "sync the pages and tell me what changed", None, None, "default"),
+    ("plain 'async' is not a mode word", "is the async function in main.js broken?", None, None, "default"),
+    ("wf.py sync command text", "run python wf.py sync ca-nefi /blog", None, None, "default"),
+    ("part of a longer word", "the wfsyncing step is slow", None, None, "default"),
+    ("part of an identifier", "rename my_wfsync_flag in the config", None, None, "default"),
+    ("a file name", "open wfsync.py and read it", None, None, "default"),
+    ("a path", "look in docs/wfsync/notes.md", None, None, "default"),
+    ("a flag", "what does --wfsync do?", None, None, "default"),
+    ("a hyphenated name", "the wfsync-runner package", None, None, "default"),
     # words the user did not type as an instruction
-    ("only inside pasted content", "look at this log <pasted_content id=\"x1\">agent said wfsync here</pasted_content id=\"x1\"> why did it fail", None, A, "default"),
-    ("only inside a fenced block", "what does this do?\n```\nmode = 'wfsync'\n```", None, A, "default"),
+    ("only inside pasted content", "look at this log <pasted_content id=\"x1\">agent said wfsync here</pasted_content id=\"x1\"> why did it fail", None, None, "default"),
+    ("only inside a fenced block", "what does this do?\n```\nmode = 'wfsync'\n```", None, None, "default"),
     ("only inside a tilde fence", "~~~\nwfasync\n~~~\nexplain", S, S, "previous"),
-    ("only in a quoted line", "> use wfsync for this\nis that right?", None, A, "default"),
+    ("only in a quoted line", "> use wfsync for this\nis that right?", None, None, "default"),
     ("own word wins over pasted other word", "wfasync <pasted_content id=\"q\">wfsync wfsync</pasted_content id=\"q\"> fix the title", None, A, "word"),
     ("own word plus a fenced other word", "wfsync run this\n```\nwfasync\n```", None, S, "word"),
     # both
@@ -75,6 +75,10 @@ W = [
     ("wfsync: --windows 2 kept", (S, 2, "designer"), (2, False)),
     ("wfsync: Designer capped at 3", (S, 5, "designer"), (3, True)),
     ("wfsync: live --windows 4 kept", (S, 4, "live"), (4, False)),
+    ("no mode: the tool's own Designer default", (None, None, "designer"), (None, False)),
+    ("no mode: --windows 2 kept", (None, 2, "designer"), (2, False)),
+    ("no mode: the tool's own live default", (None, None, "live"), (None, False)),
+    ("no mode: live --windows 4 kept", (None, 4, "live"), (4, False)),
 ]
 for name, args, (want, noted) in W:
     n, note = router.windows_for(*args)
@@ -82,6 +86,8 @@ for name, args, (want, noted) in W:
 
 check("wfasync forbids subagents", router.obligations(A)["subagents"] is False)
 check("wfsync allows subagents", router.obligations(S)["subagents"] is True)
+check("no mode caps nothing", router.obligations(None)["designer_windows"] is None and router.obligations(None)["live_windows"] is None)
+check("DEFAULT is no mode", router.DEFAULT is None)
 
 bad = [n for n, ok in results if not ok]
 print(f"{len(results) - len(bad)} of {len(results)} passed" + (f"; FAILED: {bad}" if bad else ""))

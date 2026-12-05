@@ -80,9 +80,26 @@ Where the time of a run goes now: about 135-150 s is tool time (`sync` 55-67 s, 
 | `/pricing` became `C:/Program Files/Git/pricing` | Git Bash rewrites arguments that start with `/` | Page arguments are restored. |
 | A render check failed on hidden placeholder cards, with no detail | The check saw hidden nodes; a falsy result printed nothing | `h.all()` gives visible nodes; `{pass: false, ...}` is printed; `qa --check` replaces a wrong check without writing again. |
 
+### The automation Chrome under the user's hands (20 November)
+One session where the user had to work in the driver's Chrome by hand (a Webflow dashboard bot check) and couldn't. Each row was reproduced, fixed and re-measured that day; details in REFERENCE.md, "Playwright pitfalls".
+
+| Problem | Cause | Fix |
+|---|---|---|
+| The dashboard "logged the automation out" | It didn't. webflow.com (dashboard, login) runs PerimeterX; a flagged client is redirected to `/login` with the text "You have been logged out" and gets a 403 "press and hold" page. The Designer session was valid the whole time. | `dashboard()` and `bot_check()` in `bridge.py` recognise the challenge and report `BOT CHECK: ...` in one line (`SIGNED OUT: ...` for a real login page). |
+| The challenge window vanished while the user was solving it | The reading snippets closed their tab when they finished | On a challenge the window is left open and manual mode is turned on; nothing closes it. |
+| "No internet" in that Chrome: a tab the user opened never loaded | Sync Playwright reads Chrome's events only inside a call. Attached and idle for about 20 s, a navigation from a New Tab page never started (15 s and more, any site). | `pump()` in the driver's idle loop. Same test: 0.0-0.5 s after 25, 30 and 75 s idle, also with a Designer window open. |
+| No way for the user to take over that Chrome | The driver was always attached; killing it by hand was the only way out | Manual mode: `wf.py manual on` / `off` (the `MANUAL` file). The driver detaches and refuses with `MANUAL MODE` (exit 3); the Chrome and its tabs stay. |
+| `CHROME RECONNECT FAILED: Timeout 10000ms exceeded`, no hint | One tab that never answers the debugger (a hand-opened Designer left on its logged-out screen) blocks Playwright's connect, which waits for every tab | A failed connect asks each tab one question and names the silent ones. |
+| While the connect kept failing, new tabs hung again | The idle loop retried the connect every 5 s; each attempt paused new tabs for its 10 s | The idle loop never starts a connect; only a snippet does. |
+| Stress test: three "dead Chrome" cases returned exit 0 | Its fixed dead port 9333 was another app's debug port that day, so the test driver connected to that app | The dead port is picked free at run time; manual-mode cases added. 0 FP, 0 FN. |
+| Skills and docs disagreed | A stale second `tooling.md` in `webflow-styleguide`; `x.py --status` and `x.py` named as the tool; "any other exit 3: restart" (wrong in manual mode); ca-nefi's AGENTS.md pointing at a "Which tool" section | One `tooling.md` (in `webflow-build`), `wf.py` everywhere, exit 3 spelled out per message, the pointer fixed. |
+
 ## Outstanding
 
 ### Not tested
+- **Why the logged-out Designer tab stopped answering.** Its process was idle and `Runtime.evaluate` got no answer; the user closed it before a dialog could be checked for. A page blocked on a JavaScript dialog behaves like this.
+- **Whether PerimeterX flags the automation again**, and what triggers it. After one manual pass the dashboard read worked with the driver attached; one run.
+- **`pump()` over hours** and with several kept Designer windows. Checked up to 75 s idle with one.
 - **Two agents at once.** `wf.py` waits up to 150 s for the driver; that path has never run with a second agent.
 - **Text writes** through `set` (`"text": ...`). Only prop writes ran on a real site.
 - **`wf.py read` and `wf.py run`** after the rebuild.
@@ -111,8 +128,9 @@ Where the time of a run goes now: about 135-150 s is tool time (`sync` 55-67 s, 
 - `REFERENCE.md` was assembled from the old README by script; bullets that mentioned removed features were dropped by pattern, and nobody has read the result end to end.
 - `bridge.py` still calls the kept windows "job" windows (`_job_new_window`, `job_windows_idle`, `MAX_JOB_WINDOWS`).
 - `wb.py` and the relay still exist; `wf.py` does not use them.
-- A project's own AGENTS.md may still point at `python live.py` and a "Which tool" section that no longer exists (ca-nefi's does).
-- The three Webflow skills were patched, not rewritten; their steps still assume the older flow in places.
+- A project's own AGENTS.md may still point at a "Which tool" section that no longer exists (ca-nefi's was fixed on 20 November; other projects were not checked).
+- The three Webflow skills were patched, not rewritten; their steps still assume the older flow in places. On 20 November their tool references and exit-3 handling were aligned with AGENTS.md; the build and QA steps themselves were not re-read end to end.
+- `x.py --status` doesn't show manual mode (`wf.py status` does); `x.py` wasn't changed.
 
 ## Optimization ideas, not done
 - **QA without the reload** (21 of its 50 s): verify in a window that did not write the page, if it can be shown that the second window gets the change through the server.

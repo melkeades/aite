@@ -16,12 +16,15 @@ in one visit per page, finish with one QA command.
     python wf.py live ...                                  published pages (live.py: same arguments)
     python wf.py run SITE SNIPPET.py [--budget S]          a Designer UI snippet (the old x.py)
     python wf.py status | close
+    python wf.py manual on [WHY] | off                     on: detach all automation from the Chrome on :9222 so the user
+                                                           can use it by hand (bot check, sign-in); off: resume
     python wf.py mode "<the user's message>" [--previous wfsync|wfasync]     which mode the message asks for   (offline)
 
-Mode: every command that opens windows takes --mode wfasync | wfsync (or the WF_MODE environment variable).
-    wfasync (the default)   no concurrency: one Designer window, one live window
-    wfsync                  concurrent: up to 3 Designer windows, live windows up to the machine cap
-The user chooses the mode with that word in their message (router.py); the agent passes it on, it never picks one.
+Mode (opt-in): with no --mode, every command runs with its own defaults (up to 3 Designer windows, several live windows).
+Only when the user's message carries one of these words does the agent pass it (--mode or WF_MODE):
+    wfasync   no concurrency: one Designer window, one live window
+    wfsync    concurrent: up to 3 Designer windows, live windows up to the machine cap
+The agent never picks a mode itself (router.py).
 
 The usual task is four commands: sync, find, set, qa. Everything `sync` and `set` see is stored (data/<site>/), so a
 second question about the same pages costs no browser step; pages read less than an hour ago are not read again.
@@ -48,14 +51,19 @@ sys.path.insert(0, HERE)
 import store  # noqa: E402
 import router  # noqa: E402
 
-MODE = router.DEFAULT  # set by main() from --mode or WF_MODE
+MODE = router.DEFAULT  # set by main() from --mode or WF_MODE; None = no mode, the tools' own defaults
 
 
 def mode_windows(asked=None, kind="designer"):
     """The window count this command may use under the current mode, said out loud once per command."""
     n, note = router.windows_for(MODE, asked, kind)
-    print(f"mode: {MODE} ({'1 window, no concurrency' if MODE == router.ASYNC else 'concurrent, up to ' + ('3 Designer windows' if kind == 'designer' else 'the live window cap')})"
-          + (f"; {note}" if note else ""), flush=True)
+    if MODE is None:
+        desc = "none (tool defaults: " + ("up to 3 Designer windows" if kind == "designer" else "several live windows") + ")"
+    elif MODE == router.ASYNC:
+        desc = f"{MODE} (1 window, no concurrency)"
+    else:
+        desc = f"{MODE} (concurrent, up to " + ("3 Designer windows" if kind == "designer" else "the live window cap") + ")"
+    print(f"mode: {desc}" + (f"; {note}" if note else ""), flush=True)
     try:
         with open(os.path.join(HERE, "activity.log"), "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%H:%M:%S')} wf: mode {MODE}, {kind} windows {n or 'default'}\n")
@@ -401,7 +409,9 @@ def cmd_run(args):
 def cmd_status(args):
     try:
         r = _post("/status", None, {}, 10)
-        print("driver: " + (("BUSY: " + r["busy_text"]) if r["busy"] else "idle"))
+        print("driver: " + (("BUSY: " + r["busy_text"]) if r["busy"] else "idle")
+              + (f"; MANUAL MODE ({r['manual']}): detached from Chrome, `wf.py manual off` to resume"
+                 if r.get("manual") else ""))
         for w in r.get("windows") or []:
             print(f"  Designer windows [{w['site']}]: {w['open']} open, {w['busy']} working"
                   + (f", idle {min(w['idle_s'])}-{max(w['idle_s'])}s (kept for the next command)" if w["idle_s"] else ""))
@@ -419,6 +429,44 @@ def cmd_status(args):
         print(f"store [{key}]: {len(ids)} pages" + (f", read {age(min(ages))} to {age(max(ages))}" if ages else ""))
     if not keys:
         print("store: empty (nothing has been read yet: wf.py sync <site> <pages>)")
+    return 0
+
+
+MANUAL = os.path.join(HERE, "MANUAL")
+
+
+def cmd_manual(args):
+    """manual on [why] | off | (nothing: show). On: the driver detaches from the Chrome on :9222 and refuses commands,
+    so the user can use that Chrome by hand (bot check, sign-in) with no automation attached. Off: the next command
+    reconnects. The Chrome, its windows and tabs are never closed by either."""
+    what = (args.pop(0) if args else "show").lower()
+    if what == "on":
+        with open(MANUAL, "w", encoding="utf-8") as f:
+            f.write("since " + time.strftime("%H:%M:%S") + (": " + " ".join(args) if args else ""))
+        end, attached = time.time() + 8, None
+        while time.time() < end:  # an idle driver detaches within 0.25 s; a running snippet finishes first
+            try:
+                attached = _post("/status", None, {}, 5).get("attached")
+            except Down:
+                attached = False  # no driver: nothing is attached either
+            if not attached:
+                break
+            time.sleep(0.3)
+        if attached:
+            print("MANUAL MODE ON, BUT THE DRIVER IS STILL ATTACHED (a snippet is running); it detaches when that ends")
+            return 1
+        print("MANUAL MODE ON: nothing is attached to the automation Chrome; use it by hand. "
+              "When done: python wf.py manual off")
+        return 0
+    if what == "off":
+        if os.path.exists(MANUAL):
+            os.remove(MANUAL)
+        print("MANUAL MODE OFF: the driver reconnects at the next command")
+        return 0
+    if what != "show":
+        print("usage: python wf.py manual on [why] | off")
+        return 1
+    print("manual mode: " + (open(MANUAL, encoding="utf-8").read() if os.path.exists(MANUAL) else "off"))
     return 0
 
 
@@ -441,10 +489,10 @@ def main(argv):
         return 0
     global MODE
     mode = opt(args, "--mode") or os.environ.get("WF_MODE") or router.DEFAULT
-    if mode.lower() not in router.MODES:
-        print(f"unknown mode {mode!r}: use {router.ASYNC} or {router.SYNC}")
+    if mode is not None and mode.lower() not in router.MODES:
+        print(f"unknown mode {mode!r}: use {router.ASYNC} or {router.SYNC}, or no --mode for the tools' defaults")
         return 1
-    MODE = mode.lower()
+    MODE = mode.lower() if mode else None
     cmd = args.pop(0)
     if "--help" in args or "-h" in args:
         print(__doc__)
@@ -452,9 +500,12 @@ def main(argv):
     if cmd == "mode":
         prev = opt(args, "--previous")
         r = router.read_mode(" ".join(args), prev)
-        if r["mode"] is None:
+        if r["source"] == "conflict":
             print("mode: UNDECIDED: " + r["note"])
             return 1
+        if r["mode"] is None:
+            print(f"mode: none ({r['note']}): pass no --mode")
+            return 0
         print(f"mode: {r['mode']} ({r['note']}): {router.obligations(r['mode'])['text']}")
         return 0
     if cmd == "live":
@@ -465,7 +516,7 @@ def main(argv):
                 args = ["--windows", str(n)] + args
         return live.main(args)
     fn = {"sync": cmd_sync, "pages": cmd_pages, "find": cmd_find, "set": cmd_set, "qa": cmd_qa, "read": cmd_read,
-          "run": cmd_run, "status": cmd_status, "close": cmd_close}.get(cmd)
+          "run": cmd_run, "status": cmd_status, "close": cmd_close, "manual": cmd_manual}.get(cmd)
     if not fn:
         print(f"unknown command {cmd!r}\n" + __doc__.split("\n\n")[1])
         return 1

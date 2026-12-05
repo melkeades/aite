@@ -7,6 +7,8 @@ chrome-profile/
 .relay-token-*
 STOP
 STOP_test
+MANUAL
+MANUAL_test
 *.log
 *.out
 *.err
@@ -41,3 +43,6 @@ __pycache__/
 # Per-site local settings (written by open_site); only the template is shared
 playwright/sites/*.json
 !playwright/sites/example.json
+
+# Per-instance runtime state (a second automation Chrome's profile copy, its tokens and runs). Never commit it.
+playwright/instances/

@@ -34,6 +34,10 @@ MEDIA = ["*.mp4*", "*.webm*", "*.mov*", "*.m3u8*", "*.ogv*"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Overridable so a second instance can be tested without touching the real one.
 STOP = os.environ.get("DRIVER_STOP", os.path.join(HERE, "STOP"))
+# Manual mode (wf.py manual on|off): while this file exists the driver is detached from Chrome and refuses snippets,
+# so the user can use that Chrome by hand (a bot check, a sign-in) with no automation client attached.
+MANUAL = os.environ.get("DRIVER_MANUAL", os.path.join(HERE, "MANUAL"))
+PUMP = os.environ.get("DRIVER_PUMP", "1") != "0"  # 0 only to reproduce the idle-driver new-tab hang in a test
 PORT = int(os.environ.get("DRIVER_PORT", 8765))
 CDP = "http://127.0.0.1:" + os.environ.get("CDP_PORT", "9222")
 TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE", os.path.join(HERE, f".driver-token-{PORT}"))
@@ -209,10 +213,65 @@ def connect():
     block_media()
 
 
+def manual_note():
+    """The MANUAL file's text (when and why manual mode was turned on), or None when manual mode is off."""
+    try:
+        with open(MANUAL, encoding="utf-8") as f:
+            return f.read().strip() or "on"
+    except OSError:
+        return None
+
+
+def detach():
+    """Disconnect Playwright from Chrome. Chrome, its windows and its tabs stay as they are (over CDP, close() only
+    closes the connection). The next stack_down() without MANUAL reconnects. Main thread only."""
+    b, env["browser"] = env.get("browser"), None
+    blocked.clear()
+    if b is None:
+        return False
+    try:
+        b.close()
+    except Exception as e:
+        print("detach:", str(e)[:200], flush=True)
+    activity("driver: detached from Chrome (manual mode)")
+    return True
+
+
+def stuck_tabs(wait=2.0):
+    """The tabs whose page doesn't answer the debugger (blocked on a dialog, hung, or a Designer left on its
+    logged-out screen). One such tab makes Playwright's connect time out with no hint (20 Nov), so a failed connect
+    names them. Raw CDP, one trivial question per tab; None if it can't be checked."""
+    try:
+        import websocket
+        tabs = json.loads(urllib.request.urlopen(CDP + "/json/list", timeout=3).read())
+    except Exception:
+        return None
+    out = []
+    for t in tabs:
+        if t.get("type") != "page" or not t.get("webSocketDebuggerUrl"):
+            continue
+        try:
+            ws = websocket.create_connection(t["webSocketDebuggerUrl"], suppress_origin=True, timeout=wait)
+            try:
+                ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": "1"}}))
+                while json.loads(ws.recv()).get("id") != 1:
+                    pass
+            finally:
+                ws.close()
+        except Exception:
+            out.append(f"'{(t.get('title') or '')[:40]}' ({(t.get('url') or '')[:60]})")
+    return out
+
+
 def stack_down():
     """None if Chrome is usable (reconnecting if needed), else the reason it is not. Main thread only."""
     if os.path.exists(STOP):
         return "WATCHDOG STOPPED CHROME: " + open(STOP).read().strip()
+    note = manual_note()
+    if note is not None:
+        detach()
+        return (f"MANUAL MODE: the user is using the automation Chrome by hand ({note}); nothing is attached to it. "
+                f"Wait for the user to say they are done, then run: python wf.py manual off")
     try:
         ws = chrome_ws()
     except Exception:
@@ -226,6 +285,12 @@ def stack_down():
         print("reconnected", flush=True)
         return None
     except Exception as e:
+        env["browser"] = None
+        stuck = stuck_tabs()
+        if stuck:
+            return ("CHROME RECONNECT FAILED: a tab in the automation Chrome does not answer the debugger and blocks "
+                    "the connect: " + "; ".join(stuck) + ". Close or reload that tab there (usually a page stuck on "
+                    "a dialog or a logged-out Designer), then run the command again")
         return f"CHROME RECONNECT FAILED: {e}"
 
 
@@ -311,6 +376,9 @@ def service_jobs():
     if not JOBWIN or not (close_all or time.time() - state.get("idle_checked", 0) > 5):
         return
     state["idle_checked"] = time.time()
+    if env.get("browser") is None:
+        return  # not attached (never connected, manual mode, a failed connect): no kept windows to service, and an
+        # idle pass must never start a connect: a connect that keeps failing pauses the user's new tabs each time
     try:
         if stack_down():
             return
@@ -318,6 +386,28 @@ def service_jobs():
         env["job_windows_idle"](close_all)
     except Exception as e:
         print("window service failed:", str(e)[:300], flush=True)
+
+
+def pump():
+    """Between snippets: let sync Playwright process Chrome's events. It reads them only inside a Playwright call, and
+    a tab it auto-attaches (any tab the user opens in this Chrome) waits paused until it does, so an idle driver left
+    every new tab spinning until the next snippet (20 Nov). Skipped while STOP exists or Chrome is gone. In manual
+    mode it detaches instead, within one idle pass of the MANUAL file appearing."""
+    if os.path.exists(MANUAL):
+        detach()
+        return
+    if not PUMP or env.get("browser") is None or os.path.exists(STOP):
+        return
+    try:
+        p = env.get("page")
+        if p is None or p.is_closed():
+            p = next((q for q in env["context"].pages if not q.is_closed()), None)
+            if p is None:
+                return
+            env["page"] = p
+        p.wait_for_timeout(30)
+    except Exception:
+        pass  # a dead connection is found and reported by stack_down() at the next snippet
 
 
 class H(BaseHTTPRequestHandler):
@@ -355,7 +445,8 @@ class H(BaseHTTPRequestHandler):
             wins = env["job_windows_status"]() if "job_windows_status" in env else []
         except Exception:
             wins = []
-        self.reply({"busy": st, "busy_text": busy_text() if st else None, "last": state["last"], "windows": wins})
+        self.reply({"busy": st, "busy_text": busy_text() if st else None, "last": state["last"], "windows": wins,
+                    "manual": manual_note(), "attached": env.get("browser") is not None})
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
@@ -415,6 +506,7 @@ while True:
     try:
         _job = jobs.get(timeout=0.25)
     except queue.Empty:
+        pump()  # new tabs the user opens would otherwise hang until the next snippet
         service_jobs()  # Designer job results, between snippets
         continue
     execute(_job)

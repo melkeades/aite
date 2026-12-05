@@ -49,10 +49,14 @@ python wf.py qa    my-site --task disable-clamp # end-of-task check
 python wf.py read  my-site body.js /pricing     # a read-only JS body per page (`a` = arg, `els` = the page's elements)
 python wf.py run   my-site snippet.py           # a Designer UI snippet (REFERENCE.md "Webflow helpers")
 python wf.py status | close
+python wf.py manual on "bot check on the dashboard"   # detach all automation from the Chrome so the user can use it by hand
+python wf.py manual off                               # resume; the next command reconnects
 python wf.py mode "wfsync check every service page"   # which mode a message asks for (offline)
 ```
 
-**Mode.** Every command that opens windows takes `--mode wfasync` (the default: one Designer window, one live window, no concurrency) or `--mode wfsync` (up to 3 Designer windows, live windows up to the machine cap). The user chooses the mode with that word in their message; `python wf.py mode "<message>"` reads it (`router.py`: whole word, any case, not inside pasted text, fenced blocks or quoted lines; no word means `wfasync`; both words means ask). The command prints the mode it runs in and logs it to `activity.log`. `docs/router.md` has the design and the later automatic phase.
+**Manual mode.** `wf.py manual on` writes the `MANUAL` file; the driver disconnects from the Chrome on `:9222` within a quarter of a second (after a running snippet ends) and refuses commands with `MANUAL MODE` (exit 3) until `wf.py manual off` removes the file. Chrome, its windows and tabs are not touched by either. It exists for what only a person may do in that Chrome: Webflow's "press and hold" bot check on the dashboard, or a sign-in. `wf.py status` shows it. A driver started while `MANUAL` exists doesn't connect at all.
+
+**Mode (opt-in).** With no `--mode`, every command runs with its own defaults: up to 3 Designer windows, several live windows. Only when the user's message carries a mode word does the agent pass it: `--mode wfasync` (one Designer window, one live window, no concurrency) or `--mode wfsync` (up to 3 Designer windows, live windows up to the machine cap). `python wf.py mode "<message>"` reads the word (`router.py`: whole word, any case, not inside pasted text, fenced blocks or quoted lines; no word means no mode; both words means ask). The command prints the mode it runs in and logs it to `activity.log`. `docs/router.md` has the design and the later automatic phase.
 
 **What a page visit is.** Switching the Designer to a page takes 2.5-6 s and rendering it a few seconds more; reading every instance, prop and text of the page then takes 0.3 s and a write 0.08 s. So every command visits a page once and does all of its work in that visit, and what the visit read is saved.
 

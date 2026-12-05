@@ -325,6 +325,62 @@ def live(path="/", fresh=True, ref=None):
     return t
 
 
+_BOT_JS = """() => {
+    const t = (document.body?.innerText || '');
+    const px = !!document.querySelector('#px-captcha, [id*=px-captcha], iframe[src*=captcha], iframe[src*=px-cdn]');
+    const words = /press and hold|confirm you.?re (not a bot|human)|access to this page has been denied/i.test(t + ' ' + document.title);
+    const ref = (t.match(/Reference ID\\s*([0-9a-f-]{20,})/i) || [])[1] || '';
+    return (px || words) ? ref || 'no reference id' : null;
+}"""
+
+
+def bot_check(tab):
+    """One line naming a bot-protection challenge (Webflow's dashboard uses PerimeterX "press and hold") on the tab,
+    or None. Never touches the challenge: a person has to solve it in that window."""
+    ref = tab.evaluate(_BOT_JS)
+    if ref is None:
+        return None
+    return f"BOT CHECK: {_host(tab.url)} shows a \"press and hold\" bot challenge (ref {ref})"
+
+
+def manual_on(why):
+    """Turn manual mode on from a snippet: the driver detaches from Chrome as soon as this snippet ends, so the user
+    can solve a bot check or sign in by hand with nothing attached. `python wf.py manual off` resumes."""
+    with open(os.path.join(globals().get("HERE") or os.getcwd(), "MANUAL"), "w", encoding="utf-8") as f:
+        f.write("since " + time.strftime("%H:%M:%S") + ": " + why)
+
+
+def dashboard(path="general", ref=None, timeout=45):
+    """A page of the site's Webflow dashboard (Site settings), e.g. dashboard("seo"), in a window of its own; the caller
+    closes it. When Webflow shows its bot challenge or the login page instead (the challenge sits on webflow.com/login
+    and says "You have been logged out", which is not what happened), it leaves that window open, turns manual mode on
+    (the driver detaches when the snippet ends) and raises RuntimeError with one line to pass on to the user. Never
+    close that window or run anything else until the user says they are done; then `python wf.py manual off`."""
+    cfg = site(ref)
+    if not cfg:
+        raise RuntimeError("dashboard(): no site; pass x.py --site <key> or call use('<key>')")
+    t = _new_window(f"about:blank#dash-{cfg['key']}")
+    t.goto(f"https://webflow.com/dashboard/sites/{cfg['shortName']}/{path.lstrip('/')}",
+           wait_until="domcontentloaded", timeout=timeout * 1000)
+    end = time.time() + 8
+    while time.time() < end:  # the challenge script draws its button a moment after load
+        check()
+        msg = bot_check(t)
+        if msg:
+            break
+        if "/dashboard/" in t.url and "/login" not in t.url:
+            return t
+        t.wait_for_timeout(500)
+    if not msg and "/login" in t.url:
+        msg = "SIGNED OUT: webflow.com/dashboard sent the automation Chrome to the login page"
+    if not msg:
+        return t
+    manual_on(msg.split(":")[0].lower() + " on the Webflow dashboard")
+    raise RuntimeError(msg + ". MANUAL MODE IS ON: automation is detached; the user passes it by hand in the open "
+                             "webflow.com window of the automation Chrome (second desktop) and says when done; then "
+                             "run `python wf.py manual off` and this again")
+
+
 def _cdp(tab):
     """One CDP session per tab, reused across calls in this snippet (sessions die with the snippet's tab handle)."""
     cache = globals().setdefault("_cdp_sessions", {})

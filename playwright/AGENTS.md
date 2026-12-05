@@ -2,19 +2,18 @@
 
 Mandatory. Site-agnostic; site notes go in that project's AGENTS.md or `sites/<key>.json`. README.md describes the commands; REFERENCE.md is for Designer UI work and internals, read only the section you need.
 
-## Mode: the user picks it with one word, you never choose
-- `wfasync`: one agent, no concurrency. No subagents. One Designer window, one live window.
-- `wfsync`: concurrent. Up to 3 Designer windows, live windows up to the machine cap, and you may start subagents for independent parts. Designer commands (`sync`, `set`, `qa`, `read`, `run`) stay with you, because the driver runs one at a time: subagents take live, offline and Webflow MCP parts. Never two agents writing one page.
-- Read the word from the user's own message with `python wf.py mode "<their message>"` (add `--previous <mode>` on a follow-up). It ignores pasted text, fenced blocks and quoted lines. No word means `wfasync`. Both words: it says UNDECIDED; ask the user which one.
-- Say the mode once at the start ("mode: wfsync"), then pass it on every command that opens windows: `--mode wfsync` or `--mode wfasync`. The mode holds for the task and its follow-ups until a message carries the other word.
-- If the task turns out bigger or smaller than the mode suits, finish in the chosen mode and say what the other mode would have changed. Don't switch by yourself.
+## Mode: opt-in, only when the user types the word
+- No mode word in the user's message (the normal case): pass no `--mode` and don't mention modes. Every command runs with its own defaults: up to 3 Designer windows (one per page), several live windows.
+- `wfasync` in the message: one agent, no concurrency. No subagents. One Designer window, one live window. Pass `--mode wfasync` on every command that opens windows.
+- `wfsync` in the message: up to 3 Designer windows, live windows up to the machine cap, and you may start subagents for independent parts. Pass `--mode wfsync`. Designer commands (`sync`, `set`, `qa`, `read`, `run`) stay with you, because the driver runs one at a time: subagents take live, offline and Webflow MCP parts. Never two agents writing one page.
+- Only the user's own words count: `python wf.py mode "<their message>"` reads it (pasted text, fenced blocks and quoted lines don't count). Both words: it says UNDECIDED; ask which one. A chosen word holds for the task and its follow-ups until a message carries the other word. Never pick a mode yourself.
 
 ## The flow: collect once, reuse, write once, check once
 Run everything from this folder. A normal task is these four commands, one browser step each at most:
 
 1. `python wf.py sync <site> <page> ...`: read the pages into the store (`data/<site>/`). A page is an id, a publish path (`/pricing`, or any item URL of a collection for its template) or a name. Pages read in the last hour are not read again. `--all` takes every page.
 2. `python wf.py find <site> --text T | --prop P | --component C [--page <page>] [--top]`, or `--from findings.json --prop P` for a whole list of findings at once (records with `text` and a page; a report's data file works): it prints the component behind each finding and whether that component, and the top component around it, has such a prop. Add `--plan plan.json [--value V] --task name` and it also writes the plan that sets that prop on exactly the top instances behind the findings, so you don't write the plan or copy ids by hand: answer questions from the store. No browser. It knows every component instance, every prop (id, value, override or default), what sits inside what, and every text the canvas renders with the instance that renders it (CMS-bound text included, with clamp and cut state).
-3. `python wf.py set <site> plan.json`: write. One visit per page checks the old value, writes, reads back and runs the render check, in one window (`wfasync`) or up to 3 at once (`wfsync`). `--dry` only resolves the plan against the store.
+3. `python wf.py set <site> plan.json`: write. One visit per page checks the old value, writes, reads back and runs the render check, up to 3 pages at once (one window only under `wfasync`). `--dry` only resolves the plan against the store.
 4. `python wf.py qa <site> --task <name>`: the end-of-task check. It reloads the Designer windows, reads every written value again and repeats the render check. Every task that wrote something ends with it, once.
 
 Published pages (audits, screenshots, hovers, checks after a publish): `python wf.py live --site <site> ...` (README "Live pages"), all pages in one run, in parallel.
@@ -41,7 +40,10 @@ Rules that keep it to those steps:
 
 ## Errors and limits
 - A page that doesn't load is an error, never a pass: `wf.py live` lists it under `FAILED ITEMS` and exits 1. Don't read values from it.
-- Exit 1: the rows say what failed; report them. Exit 4: out of time with pages left; run the same command again, it continues. Exit 3: the stack is down; with `WATCHDOG STOPPED CHROME` stop and tell the user (never delete `STOP`), otherwise say why in one line and restart with the README "Start" commands. Exit 5: another agent held the driver for too long; say so.
+- Exit 1: the rows say what failed; report them. Exit 4: out of time with pages left; run the same command again, it continues. Exit 3: the stack is down and the message says why. `WATCHDOG STOPPED CHROME`: stop and tell the user (never delete `STOP`). `MANUAL MODE` or `CHROME RECONNECT FAILED: a tab ...`: restart nothing, see the next two lines. Anything else (the driver or Chrome isn't running): say why in one line and restart with the README "Start" commands. Exit 5: another agent held the driver for too long; say so.
+- Exit 3 with `CHROME RECONNECT FAILED: a tab ... does not answer the debugger`: the message names the tab. Tell the user in one sentence which tab to close or reload in the automation Chrome; don't restart the stack and don't close the tab yourself.
+- Exit 3 with `MANUAL MODE`: the user is using the automation Chrome by hand and the driver is detached on purpose. Don't restart anything and don't run Designer commands; wait until the user says they are done, then `python wf.py manual off` and repeat the command.
+- A bot check or a sign-in page in the automation Chrome (Webflow's dashboard and login run PerimeterX "press and hold"; it redirects to `/login` with "You have been logged out", which is not a sign-out): never solve it and never close its window. Run `python wf.py manual on "<why>"` (the `dashboard()` helper does it itself), tell the user in one sentence what is showing and where (the automation Chrome on the second desktop), and wait. Nothing may be attached to that Chrome while the user works in it: no snippets, no tests, no second client.
 - `set` reports `WAS STALE` when the store's value differed from the Designer's: the write was still made from the plan; mention it.
 - Never `run_in_background` these commands and don't pipe them (the exit code would be the pipe's).
 - When the user asks what you are doing, answer that first, in plain words.

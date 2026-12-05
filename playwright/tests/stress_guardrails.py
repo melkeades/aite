@@ -6,15 +6,31 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PW = os.path.dirname(HERE)
 LOG = os.path.join(HERE, "exec.log")
 STOPF = os.path.join(HERE, "STOP_test")
+MANUALF = os.path.join(HERE, "MANUAL_test")
 OUT = os.path.join(HERE, "results.json")
 GRACE = 10
-for f in (LOG, STOPF):
+for f in (LOG, STOPF, MANUALF):
     if os.path.exists(f): os.remove(f)
 R = {"cases": [], "timing": {}}
 
 
+def dead_port():
+    """A local port nothing listens on. A fixed number isn't safe: on 20 Nov another app's debug port sat on 9333,
+    the "dead CDP" driver connected to that app and the stack_down cases failed."""
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+DEAD = dead_port()
+
+
 def start_driver(port, cdp):
-    env = dict(os.environ, DRIVER_PORT=str(port), CDP_PORT=str(cdp), DRIVER_STOP=STOPF, PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, DRIVER_PORT=str(port), CDP_PORT=str(cdp), DRIVER_STOP=STOPF, DRIVER_MANUAL=MANUALF,
+               PYTHONIOENCODING="utf-8")
     p = subprocess.Popen([sys.executable, os.path.join(PW, "driver.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     line = p.stdout.readline().strip()
     threading.Thread(target=lambda: [None for _ in p.stdout], daemon=True).start()
@@ -136,7 +152,7 @@ def report():
 
 import atexit
 if "--auth-only" in sys.argv:
-    dead, ready = start_driver(8767, 9333)
+    dead, ready = start_driver(8767, DEAD)
     atexit.register(dead.terminate)
     print("test driver (dead CDP):", ready, flush=True)
     auth_tests(8767, exec_check=False)
@@ -237,7 +253,13 @@ open(STOPF, "w").write("test stop")
 code, lat, out = xpy("result=1", 5, "E-stop"); case("stack_down(exit3)", "E-STOP-file", True, code == 3, exit=code)
 os.remove(STOPF)
 code, lat, out = xpy("result=1", 5, "E-after-stop"); case("stack_down(exit3)", "E-STOP-removed", False, code == 3, exit=code)
-dead, ready2 = start_driver(8767, 9333)
+# manual mode: the MANUAL file makes the driver detach and refuse (exit 3, "MANUAL MODE"); removing it reconnects,
+# and the Chrome with its tabs is still there
+open(MANUALF, "w").write("test manual")
+code, lat, out = xpy("result=1", 5, "E-manual"); case("stack_down(exit3)", "E-MANUAL-file", True, code == 3 and "MANUAL MODE" in out, exit=code)
+os.remove(MANUALF)
+code, lat, out = xpy("result=len(context.pages)", 15, "E-after-manual"); case("stack_down(exit3)", "E-MANUAL-removed", False, code != 0, exit=code)
+dead, ready2 = start_driver(8767, DEAD)
 atexit.register(dead.terminate)
 for i in range(3):
     code, lat, out = xpy("result=1", 5, f"E-dead{i}", port=8767); case("stack_down(exit3)", f"E-deadCDP-{i}", True, code == 3, exit=code)
