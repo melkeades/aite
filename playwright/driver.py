@@ -1,4 +1,5 @@
 """Attach to the automation Chrome on :9222 and execute POSTed Python snippets (globals: page, context, browser).
+With AITE_INSTANCE set, it serves that stack instead: its Chrome, port, token and MANUAL file (instance.py).
 If the watchdog wrote STOP or Chrome is gone, every request fails with stack_down=True (x.py exits 3) instead of
 running the snippet. Once Chrome is back and STOP is removed, the next request reconnects and re-blocks video.
 
@@ -32,15 +33,18 @@ from playwright.sync_api import sync_playwright
 
 MEDIA = ["*.mp4*", "*.webm*", "*.mov*", "*.m3u8*", "*.ogv*"]
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Overridable so a second instance can be tested without touching the real one.
+sys.path.insert(0, HERE)
+import instance  # which stack this driver serves (AITE_INSTANCE): its state folder and ports
+STATE = instance.STATE
+# Overridable so a second instance can be tested without touching the real one. STOP is shared by every stack.
 STOP = os.environ.get("DRIVER_STOP", os.path.join(HERE, "STOP"))
 # Manual mode (wf.py manual on|off): while this file exists the driver is detached from Chrome and refuses snippets,
 # so the user can use that Chrome by hand (a bot check, a sign-in) with no automation client attached.
-MANUAL = os.environ.get("DRIVER_MANUAL", os.path.join(HERE, "MANUAL"))
+MANUAL = os.environ.get("DRIVER_MANUAL", os.path.join(STATE, "MANUAL"))
 PUMP = os.environ.get("DRIVER_PUMP", "1") != "0"  # 0 only to reproduce the idle-driver new-tab hang in a test
-PORT = int(os.environ.get("DRIVER_PORT", 8765))
-CDP = "http://127.0.0.1:" + os.environ.get("CDP_PORT", "9222")
-TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE", os.path.join(HERE, f".driver-token-{PORT}"))
+PORT = int(os.environ.get("DRIVER_PORT", instance.ports()["driver"]))
+CDP = "http://127.0.0.1:" + os.environ.get("CDP_PORT", str(instance.ports()["cdp"]))
+TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE", os.path.join(STATE, f".driver-token-{PORT}"))
 TOKEN = secrets.token_urlsafe(32)
 HOSTS = (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
 DEFAULT_BUDGET, MAX_BUDGET, REPLY_GRACE, MAX_BODY = 90, 300, 10, 5_000_000
@@ -143,7 +147,7 @@ def evaluate_t(target, js, arg=None, ms=20000):
     return target.evaluate(wrapped, arg)
 
 
-ACTIVITY = os.path.join(HERE, "activity.log")
+ACTIVITY = os.path.join(STATE, "activity.log")
 
 
 def activity(msg):
@@ -158,7 +162,7 @@ def activity(msg):
 
 JOBWIN = {}    # kept Designer windows per site (bridge.py _pool); lives here so a bridge.py reload keeps them
 env = {"json": json, "progress": progress, "check": check, "run_items": run_items, "evaluate_t": evaluate_t,
-       "Budget": Budget, "HERE": HERE, "MEDIA": MEDIA, "OWNED": OWNED, "browser": None, "SITE": None,
+       "Budget": Budget, "HERE": HERE, "STATE": STATE, "MEDIA": MEDIA, "OWNED": OWNED, "browser": None, "SITE": None,
        "JOBWIN": JOBWIN, "activity": activity, "cur": cur}
 HELPERS = [os.path.join(HERE, "bridge.py"), os.path.join(HERE, "ops.py"), os.path.join(HERE, "store.py")]
 

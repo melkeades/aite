@@ -1,0 +1,28 @@
+#!/bin/sh
+# aite shim (WSL, corp stack): runs the Windows aite with Windows Python on the corp stack. See aite.py in the aite repo.
+# Linux paths in the arguments become Windows paths (wslpath), so Windows Python can open them: a word that is a path
+# (/home, /tmp, /mnt, /root, /srv, /opt, ./, ../, or a relative path with a / that exists), and the value of KEY=VALUE or
+# --opt=VALUE when that is such a path. Webflow page paths such as /pricing are left alone.
+export AITE_INSTANCE=corp
+export WSLENV="AITE_INSTANCE:WSL_DISTRO_NAME:AITE_SKILLS/p${WSLENV:+:$WSLENV}"
+conv() { w=$(wslpath -w "$(realpath -m -- "$1")" 2>/dev/null) && printf '%s' "$w" || printf '%s' "$1"; }
+pathlike() {
+  case "$1" in
+    /home/*|/tmp/*|/mnt/*|/root/*|/srv/*|/opt/*|./*|../*) return 0 ;;
+    /*) return 1 ;;   # any other absolute word is a Webflow page path (/, /pricing, /blog/post): never touched
+    */*) [ -e "$1" ] && return 0 ;;
+  esac
+  return 1
+}
+n=$#
+for a in "$@"; do
+  case "$a" in
+    [A-Z_]*=*|--*=*)
+      k=${a%%=*}; v=${a#*=}
+      case "$k" in *[!A-Za-z0-9_-]*) ;; *) pathlike "$v" && a="$k=$(conv "$v")" ;; esac ;;
+    *) pathlike "$a" && a=$(conv "$a") ;;
+  esac
+  set -- "$@" "$a"
+done
+shift "$n"
+exec /mnt/c/Python312/python.exe 'C:\Users\Serj\GitHub\aite\playwright\aite.py' "$@"

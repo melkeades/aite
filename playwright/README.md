@@ -15,6 +15,8 @@ Check first: `python wf.py status`.
 
 Run from this folder. On a new machine `chrome-profile/` doesn't exist yet: Chrome creates it, then log in to Webflow once in that window. It is git-ignored (cookies, logins, tokens). The adapter LUID is per machine: find yours or drop `--use-angle`/`--use-adapter-luid`.
 
+`python wf.py start` starts whatever isn't running: this stack's Chrome (with the flags below and `chrome_args` from `machine.json`), the watchdog, `desk.py` and the driver. The commands it replaces, for reference:
+
 ```powershell
 # 1. Chrome (headed, pinned to the 5090; LUID 0x166d5 on this machine; muted; no background throttling)
 Start-Process chrome.exe "--user-data-dir=`"$PWD\chrome-profile`" --remote-debugging-port=9222 --no-first-run --window-size=1600,1000 --use-angle=d3d11 --use-adapter-luid=0,166d5 --disable-accelerated-video-decode --autoplay-policy=user-gesture-required --mute-audio --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion about:blank"
@@ -30,6 +32,54 @@ Start-Process -WindowStyle Hidden python driver.py
 ```
 
 It refuses to start without that file, while `STOP` exists, or (with `"watchdog": true`) when `gpu.log` hasn't been written for 20 s. It needs neither the Chrome above nor the driver.
+
+## aite: one command for every shell
+
+`aite.py` is one entry point for all the tools, and a shim on PATH runs it from any folder and any shell. Skills, agents and docs use it; every `python X.py ARGS` in this README is `aite X ARGS` (`python wf.py live ...` is `aite live ...`).
+
+```
+aite wf ARGS      wf.py (its commands also work bare: aite status, aite pages SITE)
+aite live ARGS    wf.py live            aite x [FILE]     a driver snippet (file or stdin)
+aite wb ARGS      wb.py                 aite hand ARGS    hand.py
+aite py SCRIPT    any script, with the pipeline's Python (skill scripts)
+aite cdp ARGS     ../safari/cdp.ps1     aite desk ARGS    desk.py
+aite doc NAME [HEADING]   agents | readme | reference | safari | tooling (the webflow-build skill's tooling.md)
+aite --help
+```
+
+- **Variables without shell syntax.** Leading `KEY=VALUE` words set variables for the run, the same in every shell: `aite live QA_WIDTHS=390 QA_OUT=qa --site my-site scan.py`. `PYTHONIOENCODING` is always utf-8.
+- **Paths.** Relative paths stay relative to the caller's folder. Webflow page paths (`/`, `/pricing`) are never touched.
+
+| Shim (source in `shims/`) | Installed at | Stack | What it does |
+|---|---|---|---|
+| `aite.cmd` | `C:\bin\path\aite.cmd` | default | PowerShell, cmd: runs `C:\Python312\python.exe aite.py` |
+| `aite-gitbash` | `C:\bin\path\aite` | default | Git Bash: turns off MSYS path rewriting (it made `/pricing` into `C:/Program Files/Git/pricing`), converts real paths (`/c/...`, `/tmp/...`, `~/...`) with `cygpath` |
+| `aite-wsl` | WSL `/usr/local/bin/aite` | corp | sets `AITE_INSTANCE=corp` (passed to Windows by `WSLENV`), converts Linux paths (`/home`, `/tmp`, `/mnt`, `./`, `../`, an existing relative path, also in `KEY=VALUE`) with `wslpath`, runs the Windows Python. Needs WSL mirrored networking (the stack's ports on localhost) |
+
+Install or update: `shims\install.ps1` (Windows: copies both Windows shims into `C:\bin\path`, which must be on PATH) and `wsl -u root -- sh shims/install-wsl.sh` from this folder (WSL). The shims hold absolute paths to this repo and `C:\Python312`: edit them there if either moves, then install again. After changing a shim, run the checks in `shims/README.md`.
+
+## Stacks: two agents in parallel
+
+Each stack is an automation Chrome with its own profile, driver and ports, so two agents (two Claude accounts, say) work at the same time without waiting for each other. `instance.py` has the details.
+
+| | default | corp (example) |
+|---|---|---|
+| Picked by | `AITE_INSTANCE` unset | `AITE_INSTANCE=corp` |
+| State | this folder | `instances/corp/` (git-ignored) |
+| Chrome / driver / relay | 9222 / 8765 / 8770 | 9322 / 8865 / 8870 (its `machine.json`) |
+| Window | normal Chrome | orange theme, window title `CORP` |
+
+```powershell
+python wf.py instance create corp      # a styled copy of the default profile (signed in), with its own ports
+$env:AITE_INSTANCE="corp"; python wf.py start    # its Chrome and driver; copies the sign-ins over
+aite start                             # the same from WSL: its shim sets AITE_INSTANCE=corp
+python wf.py instance list             # every stack, its ports, what is running
+```
+
+- Every command works on the stack `AITE_INSTANCE` names; `wf.py status` prints which one.
+- Per stack: profile, driver, relay, `MANUAL`, tokens, `activity.log`, Designer windows. Shared: the watchdog (one guards every stack's Chrome; its `STOP` stops all of them), `desk.py` (parks every stack's windows on the automation desktop), `live.py`, `hand.py`, `sites/` and the store.
+- **Sign-ins.** A new stack starts from a copy of the default profile. After that, `wf.py cookies sync` copies the sign-in cookies of `cookie_domains` (default webflow.com) from the default stack through both drivers: on `start`, after `wf.py manual off` in the default stack (a fresh sign-in), and by hand when a command of the stack says `SIGNED OUT`. Bot-check (PerimeterX `_px*`) and tracking cookies are never copied; nothing is deleted. Signing out in either Chrome ends the session for both: sign in again in the default stack, then sync.
+- **Limits.** Webflow lets one editor into a site's Designer at a time: two stacks can't work in the same site at once; different sites run in parallel. Two Chromes use twice the GPU and memory.
 
 ## wf.py: the four commands
 

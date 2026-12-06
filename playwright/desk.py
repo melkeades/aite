@@ -28,7 +28,7 @@ import ctypes, ctypes.wintypes as wt, json, os, subprocess, sys, time, uuid, win
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, ".desk.json")
 MACHINE = os.path.join(HERE, "machine.json")
-PROFILE = os.path.join(HERE, "chrome-profile").lower()
+import instance  # every stack's automation Chrome is held here, not only the default one (instance.py)
 LIVE_MARK = "--aite-live"
 HAND = os.path.join(HERE, ".hand.json")  # hand.py: "parked" lists Chromes to hold here too
 TITLE = "aite automation windows"
@@ -164,7 +164,7 @@ def automation_pids():
             if any(a.startswith("--type=") for a in cmd):
                 continue
             line = " ".join(cmd)
-            if PROFILE in line.lower() or LIVE_MARK in line:
+            if instance.is_automation_cmdline(line) or LIVE_MARK in line:
                 out.add(p.pid)
         except Exception:
             pass
@@ -175,7 +175,7 @@ _SEEN = {}  # pid -> (create_time, is an automation browser process); a reused p
 
 
 def is_automation(pid):
-    """Whether pid is an automation Chrome's browser process (chrome-profile/ or --aite-live), cached per process.
+    """Whether pid is an automation Chrome's browser process (any stack's chrome-profile/ or --aite-live), cached per process.
     One psutil lookup the first time a pid is seen (~1-50 ms); listing every process instead took 3.6-3.9 s with
     ~670 processes, so new windows sat on the user's desktop for 4-8 s before being moved."""
     import psutil
@@ -188,7 +188,7 @@ def is_automation(pid):
         cmd = p.cmdline()
         line = " ".join(cmd)
         ok = ((p.name() or "").lower() == "chrome.exe" and not any(a.startswith("--type=") for a in cmd)
-              and (PROFILE in line.lower() or LIVE_MARK in line))
+              and (instance.is_automation_cmdline(line) or LIVE_MARK in line))
         if len(_SEEN) > 2000:
             _SEEN.clear()
         _SEEN[pid] = (ct, ok)

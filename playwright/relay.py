@@ -9,13 +9,15 @@ Security: binds to 127.0.0.1 only. The token file .relay-token-<port> holds two 
 Designers reconnect by themselves. `control` runs code in a Designer: it stays in that file and never reaches a page.
 `client` only lets a page connect: it is embedded in the page script, and the socket also requires a Designer Origin.
 HTTP requests with an Origin header (web pages) or a non-localhost Host (DNS rebinding) are refused."""
-import base64, hashlib, hmac, itertools, json, os, secrets, socket, struct, threading, time
+import base64, hashlib, hmac, itertools, json, os, secrets, socket, struct, sys, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HTTP_PORT = int(os.environ.get("RELAY_PORT", 8770))
+sys.path.insert(0, HERE)
+import instance  # AITE_INSTANCE picks the stack: its relay port and token
+HTTP_PORT = int(os.environ.get("RELAY_PORT", instance.ports()["relay"]))
 WS_PORT = HTTP_PORT + 1
-TOKEN_FILE = os.path.join(HERE, f".relay-token-{HTTP_PORT}")
+TOKEN_FILE = os.path.join(instance.STATE, f".relay-token-{HTTP_PORT}")
 DESIGN = ".design.webflow.com"
 HOSTS = (f"127.0.0.1:{HTTP_PORT}", f"localhost:{HTTP_PORT}")
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

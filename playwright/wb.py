@@ -18,9 +18,11 @@ One call on the Designer's current page. A body on many pages is a Designer job 
 import json, os, sys, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = int(os.environ.get("RELAY_PORT", 8770))
+sys.path.insert(0, HERE)
+import instance  # AITE_INSTANCE picks the stack: its relay port and token
+PORT = int(os.environ.get("RELAY_PORT", instance.ports()["relay"]))
 URL = f"http://127.0.0.1:{PORT}"
-TOKEN_FILE = os.path.join(HERE, f".relay-token-{PORT}")
+TOKEN_FILE = os.path.join(instance.STATE, f".relay-token-{PORT}")
 
 
 def _token():

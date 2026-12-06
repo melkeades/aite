@@ -162,7 +162,7 @@ return { pages: pages.filter(p => !/folder/i.test(p.type || '')), components, in
 """
 
 
-_REG = os.path.join(globals().get("HERE") or os.getcwd(), ".session-windows.json")
+_REG = os.path.join(globals().get("STATE") or globals().get("HERE") or os.getcwd(), ".session-windows.json")
 
 
 def _registry_save():

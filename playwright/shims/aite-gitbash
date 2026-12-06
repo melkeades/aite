@@ -1,0 +1,17 @@
+#!/bin/sh
+# aite shim (Git Bash on Windows, default stack). See aite.py in the aite repo. WSL has its own in /usr/local/bin.
+# Git Bash rewrites every argument that starts with / into a Windows path before Windows programs see it, so a Webflow
+# page path /pricing would arrive as C:/Program Files/Git/pricing. That rewriting is off here; real Git Bash paths
+# (/c/..., /tmp/..., ~/...) are converted by this shim instead, and everything else (/, /pricing) passes untouched.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+conv() { cygpath -w -- "$1" 2>/dev/null || printf '%s' "$1"; }
+n=$#
+for a in "$@"; do
+  case "$a" in
+    /[a-zA-Z]/*|/tmp/*|/tmp|"$HOME"/*) a=$(conv "$a") ;;
+    [A-Z_]*=/[a-zA-Z]/*|[A-Z_]*=/tmp/*|--*=/[a-zA-Z]/*|--*=/tmp/*) a="${a%%=*}=$(conv "${a#*=}")" ;;
+  esac
+  set -- "$@" "$a"
+done
+shift "$n"
+exec /c/Python312/python.exe 'C:/Users/Serj/GitHub/aite/playwright/aite.py' "$@"

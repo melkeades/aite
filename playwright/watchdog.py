@@ -1,4 +1,4 @@
-"""Watch the RTX 4090 (nvidia-smi index 1) per process. Kill the automation Chromes (the one using our chrome-profile,
+"""Watch the RTX 4090 (nvidia-smi index 1) per process. Kill the automation Chromes (every stack's chrome-profile,
 the ones live.py starts and hand.py's sign-in windows) only when its own processes use the 4090: any video decode, or SM load over LIMIT%, for 3 samples in a row.
 Load from other apps is logged with the process name but never kills our Chrome.
 On a kill, write STOP; driver.py turns it into an error (x.py exit code 3) on the next call.
@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LIMIT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 5
 STOP = os.path.join(HERE, "STOP")
 LOG = os.path.join(HERE, "gpu.log")
-PROFILE = os.path.join(HERE, "chrome-profile").lower()
+import instance  # one watchdog guards the automation Chrome of every stack (instance.py)
 LIVE_MARK = "--aite-live"  # live.py starts its own Chromes with this switch
 HAND_MARK = "--aite-hand"  # hand.py starts its sign-in Chromes with this one
 MARKS = ["chrome-profile", LIVE_MARK, HAND_MARK]
@@ -70,7 +70,7 @@ def automation_pids():
             line = " ".join(psutil.Process(pid).cmdline())  # ~0.1 ms each; only chrome.exe processes are asked
         except Exception:
             continue
-        if PROFILE in line.lower() or LIVE_MARK in line or HAND_MARK in line:
+        if instance.is_automation_cmdline(line) or LIVE_MARK in line or HAND_MARK in line:
             ours.add(pid)
     while True:
         kids = {r[0] for r in rows if r[1] in ours} - ours

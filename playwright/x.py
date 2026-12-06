@@ -17,11 +17,13 @@ Exit codes:
 Every request carries the token the driver wrote to .driver-token-<port> when it started; a refusal (403) exits 1."""
 import os, sys, json, urllib.request, urllib.error
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import instance  # AITE_INSTANCE picks the stack: its driver port and token
+
 args = sys.argv[1:]
-PORT = os.environ.get("DRIVER_PORT", "8765")
+PORT = os.environ.get("DRIVER_PORT", str(instance.ports()["driver"]))
 URL = "http://127.0.0.1:" + PORT
-TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE",
-                            os.path.join(os.path.dirname(os.path.abspath(__file__)), f".driver-token-{PORT}"))
+TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE", os.path.join(instance.STATE, f".driver-token-{PORT}"))
 
 
 def opt(name, default):

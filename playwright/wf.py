@@ -16,8 +16,17 @@ in one visit per page, finish with one QA command.
     python wf.py live ...                                  published pages (live.py: same arguments)
     python wf.py run SITE SNIPPET.py [--budget S]          a Designer UI snippet (the old x.py)
     python wf.py status | close
-    python wf.py manual on [WHY] | off                     on: detach all automation from the Chrome on :9222 so the user
-                                                           can use it by hand (bot check, sign-in); off: resume
+    python wf.py start                                     start what isn't running of this stack (Chrome, driver) and
+                                                           the shared watchdog and desk.py
+    python wf.py manual on [WHY] | off                     on: detach all automation from this stack's Chrome so the
+                                                           user can use it by hand (bot check, sign-in); off: resume
+    python wf.py instance list | create NAME [--from SRC]  the stacks on this machine; create one (a styled copy of
+                                                           SRC's Chrome profile with its own ports)
+    python wf.py cookies sync                              copy the sign-in cookies from the default stack into this one
+
+Stacks: several automation Chromes can run side by side, each with its own profile, driver and ports, so two agents
+work in parallel. AITE_INSTANCE=<name> picks one for every command (unset: the default stack); instance.py has the
+details. `status` prints which stack a command talks to.
     python wf.py mode "<the user's message>" [--previous wfsync|wfasync]     which mode the message asks for   (offline)
 
 Mode (opt-in): with no --mode, every command runs with its own defaults (up to 3 Designer windows, several live windows).
@@ -48,6 +57,8 @@ import json, os, sys, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import instance  # AITE_INSTANCE picks the stack (its Chrome, driver, MANUAL file); see instance.py
+STATE = instance.STATE
 import store  # noqa: E402
 import router  # noqa: E402
 
@@ -65,15 +76,15 @@ def mode_windows(asked=None, kind="designer"):
         desc = f"{MODE} (concurrent, up to " + ("3 Designer windows" if kind == "designer" else "the live window cap") + ")"
     print(f"mode: {desc}" + (f"; {note}" if note else ""), flush=True)
     try:
-        with open(os.path.join(HERE, "activity.log"), "a", encoding="utf-8") as f:
+        with open(os.path.join(STATE, "activity.log"), "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%H:%M:%S')} wf: mode {MODE}, {kind} windows {n or 'default'}\n")
     except OSError:
         pass
     return n
 
-PORT = os.environ.get("DRIVER_PORT", "8765")
+PORT = os.environ.get("DRIVER_PORT", str(instance.ports()["driver"]))
 URL = "http://127.0.0.1:" + PORT
-TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE", os.path.join(HERE, f".driver-token-{PORT}"))
+TOKEN_FILE = os.environ.get("DRIVER_TOKEN_FILE", os.path.join(STATE, f".driver-token-{PORT}"))
 
 
 class Down(Exception):
@@ -84,7 +95,7 @@ def _post(path, body, headers, timeout):
     try:
         tok = open(TOKEN_FILE).read().strip()
     except OSError:
-        raise Down(f"driver not started (no {TOKEN_FILE}): start it with the README 'Start' commands")
+        raise Down(f"driver not started (no {TOKEN_FILE}): start the stack with `python wf.py start`")
     req = urllib.request.Request(URL + path, data=body, method="POST" if body is not None else "GET",
                                  headers=dict(headers, **{"X-Token": tok}))
     try:
@@ -407,6 +418,7 @@ def cmd_run(args):
 
 
 def cmd_status(args):
+    print("stack: " + instance.label() + ("" if instance.DEFAULT else f", state in {instance.STATE}"))
     try:
         r = _post("/status", None, {}, 10)
         print("driver: " + (("BUSY: " + r["busy_text"]) if r["busy"] else "idle")
@@ -432,11 +444,11 @@ def cmd_status(args):
     return 0
 
 
-MANUAL = os.path.join(HERE, "MANUAL")
+MANUAL = os.path.join(STATE, "MANUAL")
 
 
 def cmd_manual(args):
-    """manual on [why] | off | (nothing: show). On: the driver detaches from the Chrome on :9222 and refuses commands,
+    """manual on [why] | off | (nothing: show). On: the driver detaches from this stack's Chrome and refuses commands,
     so the user can use that Chrome by hand (bot check, sign-in) with no automation attached. Off: the next command
     reconnects. The Chrome, its windows and tabs are never closed by either."""
     what = (args.pop(0) if args else "show").lower()
@@ -462,11 +474,60 @@ def cmd_manual(args):
         if os.path.exists(MANUAL):
             os.remove(MANUAL)
         print("MANUAL MODE OFF: the driver reconnects at the next command")
+        if instance.DEFAULT:  # the user may just have signed in again: pass the fresh sign-in on to the other stacks
+            import stack
+            for n in instance.names()[1:]:
+                if stack.listening(instance.ports(n)["driver"]):
+                    try:
+                        print(stack.cookie_sync(n))
+                    except RuntimeError as e:
+                        print(f"cookie sync to {n} skipped: {e}")
         return 0
     if what != "show":
         print("usage: python wf.py manual on [why] | off")
         return 1
     print("manual mode: " + (open(MANUAL, encoding="utf-8").read() if os.path.exists(MANUAL) else "off"))
+    return 0
+
+
+def cmd_start(args):
+    import stack
+    return stack.start()
+
+
+def cmd_instance(args):
+    import stack
+    what = args.pop(0) if args else "list"
+    if what == "list":
+        for n in instance.names():
+            p, m = instance.ports(n), instance.machine(n)
+            up = [k for k in ("cdp", "driver") if stack.listening(p[k])]
+            print(f"{n}: Chrome :{p['cdp']}, driver :{p['driver']}, relay :{p['relay']}"
+                  + (f", window {m['window_name']}" if n != "default" and m.get("window_name") else "")
+                  + (f"; running: {', '.join('Chrome' if k == 'cdp' else 'driver' for k in up)}" if up else "; stopped"))
+        return 0
+    if what == "create" and args:
+        try:
+            for line in stack.create(args[0], opt(args, "--from") or "default"):
+                print(line)
+        except RuntimeError as e:
+            print(f"instance create: {e}")
+            return 1
+        return 0
+    print("usage: python wf.py instance list | create NAME [--from SRC]")
+    return 1
+
+
+def cmd_cookies(args):
+    import stack
+    if (args[:1] or [""])[0] != "sync":
+        print("usage: python wf.py cookies sync")
+        return 1
+    try:
+        print(stack.cookie_sync())
+    except RuntimeError as e:
+        print(f"cookie sync: {e}")
+        return 1
     return 0
 
 
@@ -516,7 +577,8 @@ def main(argv):
                 args = ["--windows", str(n)] + args
         return live.main(args)
     fn = {"sync": cmd_sync, "pages": cmd_pages, "find": cmd_find, "set": cmd_set, "qa": cmd_qa, "read": cmd_read,
-          "run": cmd_run, "status": cmd_status, "close": cmd_close, "manual": cmd_manual}.get(cmd)
+          "run": cmd_run, "status": cmd_status, "close": cmd_close, "manual": cmd_manual, "start": cmd_start,
+          "instance": cmd_instance, "cookies": cmd_cookies}.get(cmd)
     if not fn:
         print(f"unknown command {cmd!r}\n" + __doc__.split("\n\n")[1])
         return 1

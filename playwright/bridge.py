@@ -239,14 +239,15 @@ def relay_up():
     """Start relay.py if it isn't running (it outlives the driver). Returns its HTTP port."""
     import socket, subprocess, sys
     here = globals().get("HERE") or os.getcwd()
-    port = int(os.environ.get("RELAY_PORT", 8770))
+    import instance  # this driver's stack: its relay port (relay.py reads the same, from AITE_INSTANCE)
+    port = int(os.environ.get("RELAY_PORT", instance.ports()["relay"]))
 
     def listening():
         with socket.socket() as s:
             s.settimeout(1)
             return s.connect_ex(("127.0.0.1", port)) == 0
     if not listening():
-        log = open(os.path.join(here, "relay.out"), "a")
+        log = open(os.path.join(globals().get("STATE") or here, "relay.out"), "a")
         detached = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
         subprocess.Popen([sys.executable, "-I", "-u", os.path.join(here, "relay.py")], cwd=here, stdout=log, stderr=log,
                          stdin=subprocess.DEVNULL, **detached)
@@ -265,7 +266,7 @@ def relay_attach(ref=None):
         here = globals().get("HERE") or os.getcwd()
         d, port = designer(ref), relay_up()
         grant_local_network(d.url)
-        token = _json.load(open(os.path.join(here, f".relay-token-{port}")))["client"]
+        token = _json.load(open(os.path.join(globals().get("STATE") or here, f".relay-token-{port}")))["client"]
         config = _json.dumps({"port": port + 1, "token": token, "prelude": _PRELUDE})
         src = open(os.path.join(here, "relay.js"), encoding="utf-8").read().replace("__CONFIG__", config)
         tabs = globals().setdefault("_relay_tabs", {})
@@ -346,7 +347,8 @@ def bot_check(tab):
 def manual_on(why):
     """Turn manual mode on from a snippet: the driver detaches from Chrome as soon as this snippet ends, so the user
     can solve a bot check or sign in by hand with nothing attached. `python wf.py manual off` resumes."""
-    with open(os.path.join(globals().get("HERE") or os.getcwd(), "MANUAL"), "w", encoding="utf-8") as f:
+    with open(os.path.join(globals().get("STATE") or globals().get("HERE") or os.getcwd(), "MANUAL"), "w",
+              encoding="utf-8") as f:
         f.write("since " + time.strftime("%H:%M:%S") + ": " + why)
 
 
@@ -375,6 +377,13 @@ def dashboard(path="general", ref=None, timeout=45):
         msg = "SIGNED OUT: webflow.com/dashboard sent the automation Chrome to the login page"
     if not msg:
         return t
+    import instance
+    if msg.startswith("SIGNED OUT") and not instance.DEFAULT:
+        # A stack other than the default borrows the default stack's sign-in: copying it again is the fix, no person
+        # needed. The window stays open; nothing else changes.
+        raise RuntimeError(f"SIGNED OUT in the {instance.NAME} stack: run `python wf.py cookies sync` (copies the "
+                           "default stack's Webflow sign-in into this Chrome), then repeat this. If it says the default "
+                           "stack has no sign-in, the user signs in there first")
     manual_on(msg.split(":")[0].lower() + " on the Webflow dashboard")
     raise RuntimeError(msg + ". MANUAL MODE IS ON: automation is detached; the user passes it by hand in the open "
                              "webflow.com window of the automation Chrome (second desktop) and says when done; then "
