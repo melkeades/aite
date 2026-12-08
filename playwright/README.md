@@ -43,6 +43,7 @@ aite live ARGS    wf.py live            aite x [FILE]     a driver snippet (file
 aite wb ARGS      wb.py                 aite hand ARGS    hand.py
 aite py SCRIPT    any script, with the pipeline's Python (skill scripts)
 aite cdp ARGS     ../safari/cdp.ps1     aite desk ARGS    desk.py
+aite connect [URL]        connect.py: a Claude connector's sign-in through this stack's Chrome (below)
 aite doc NAME [HEADING]   agents | readme | reference | safari | tooling (the webflow-build skill's tooling.md)
 aite --help
 ```
@@ -54,9 +55,12 @@ aite --help
 |---|---|---|---|
 | `aite.cmd` | `C:\bin\path\aite.cmd` | default | PowerShell, cmd: runs `C:\Python312\python.exe aite.py` |
 | `aite-gitbash` | `C:\bin\path\aite` | default | Git Bash: turns off MSYS path rewriting (it made `/pricing` into `C:/Program Files/Git/pricing`), converts real paths (`/c/...`, `/tmp/...`, `~/...`) with `cygpath` |
+| `aite-browser` (+ `.desktop`) | WSL `/usr/local/bin/aite-browser`, the distro's default browser | corp | a Claude connector sign-in (an `.../authorize?...redirect_uri=https%3A%2F%2Fclaude.ai%2Fapi%2Fmcp%2Fauth_callback` URL, the same pattern as `connect.py`) runs `aite connect URL`, logged to `~/.cache/aite/connect.log`; every other link opens in Linux Chrome |
 | `aite-wsl` | WSL `/usr/local/bin/aite` | corp | sets `AITE_INSTANCE=corp` (passed to Windows by `WSLENV`), converts Linux paths (`/home`, `/tmp`, `/mnt`, `./`, `../`, an existing relative path, also in `KEY=VALUE`) with `wslpath`, runs the Windows Python. Needs WSL mirrored networking (the stack's ports on localhost) |
 
-Install or update: `shims\install.ps1` (Windows: copies both Windows shims into `C:\bin\path`, which must be on PATH) and `wsl -u root -- sh shims/install-wsl.sh` from this folder (WSL). The shims hold absolute paths to this repo and `C:\Python312`: edit them there if either moves, then install again. After changing a shim, run the checks in `shims/README.md`.
+Install or update: `shims\install.ps1` (Windows: copies both Windows shims into `C:\bin\path`, which must be on PATH) and `wsl -u root -- sh shims/install-wsl.sh` from this folder (WSL), then `wsl -- xdg-settings set default-web-browser aite-browser.desktop` (as yourself). The shims hold absolute paths to this repo and `C:\Python312`: edit them there if either moves, then install again. After changing a shim, run the checks in `shims/README.md`.
+
+**Connector sign-ins (`aite connect`).** Claude connectors (Webflow MCP and others) sign in on the web and end on claude.ai's "One last check" page, whose button opens a `claude://` link; that link is what finishes the connection, in whichever Claude app receives it. Windows gives every `claude://` link to the Windows app, so the corp app in WSL would wait forever, and the Webflow sign-in it needs lives in the corp automation Chrome. In the corp app, click Connect on the connector: `aite-browser` catches the sign-in and runs `aite connect URL`, which opens it in a new tab of the stack's Chrome (on the automation desktop: Ctrl+Win+Right) and waits up to 10 minutes (`AITE_CONNECT_WAIT`, seconds). Finish the sign-in there and stop at "One last check" without clicking its button: the command reads the link from the page, sends the page's own click report, blanks the tab (the ticket is single-use) and opens the link in the stack's Claude app, `claude_app` in its `machine.json` (`{"wsl": "Ubuntu", "command": "/home/serj/.local/bin/claude-desktop-wslg"}`; without it, the Windows default handler). It never prints the link. `aite connect` with no URL hands over a "One last check" page already open in the stack's Chrome. Exit codes: 0 handed over, 1 nothing to do, 3 stack down, 4 timed out.
 
 ## Stacks: two agents in parallel
 
@@ -78,6 +82,7 @@ python wf.py instance list             # every stack, its ports, what is running
 
 - Every command works on the stack `AITE_INSTANCE` names; `wf.py status` prints which one.
 - Per stack: profile, driver, relay, `MANUAL`, tokens, `activity.log`, Designer windows. Shared: the watchdog (one guards every stack's Chrome; its `STOP` stops all of them), `desk.py` (parks every stack's windows on the automation desktop), `live.py`, `hand.py`, `sites/` and the store.
+- **Claude app.** `claude_app` in the stack's `machine.json` names the Claude desktop app that uses the stack, for `aite connect` ("aite" above).
 - **Sign-ins.** A new stack starts from a copy of the default profile. After that, `wf.py cookies sync` copies the sign-in cookies of `cookie_domains` (default webflow.com) from the default stack through both drivers: on `start`, after `wf.py manual off` in the default stack (a fresh sign-in), and by hand when a command of the stack says `SIGNED OUT`. Bot-check (PerimeterX `_px*`) and tracking cookies are never copied; nothing is deleted. Signing out in either Chrome ends the session for both: sign in again in the default stack, then sync.
 - **Limits.** Webflow lets one editor into a site's Designer at a time: two stacks can't work in the same site at once; different sites run in parallel. Two Chromes use twice the GPU and memory.
 

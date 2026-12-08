@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=aite browser (Claude connector sign-ins to the automation Chrome, the rest to Chrome)
+Exec=/usr/local/bin/aite-browser %U
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;

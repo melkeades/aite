@@ -5,6 +5,7 @@ r"""One entry point for the aite tools, so a shim on PATH can run them from any 
     aite live ARGS        wf.py live           aite py SCRIPT ARGS   any Python script, with this Python (skill scripts)
     aite cdp ARGS         safari\cdp.ps1 (Windows PowerShell)
     aite desk ARGS        desk.py              aite doc NAME [HEADING]   print a doc: agents, readme, reference, safari
+    aite connect [URL]    connect.py (a Claude connector sign-in through this stack's Chrome)
 
 Environment without shell syntax: leading KEY=VALUE words set variables for the run, the same in PowerShell, Bash and
 zsh, e.g. `aite live SECTIONS_DIR=work --fresh scan.py`. PYTHONIOENCODING is always utf-8.
@@ -16,7 +17,7 @@ import os, re, runpy, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = {"wf": "wf.py", "x": "x.py", "wb": "wb.py", "hand": "hand.py", "live": "wf.py", "desk": "desk.py", "py": None,
-         "cdp": None, "doc": None}
+         "cdp": None, "doc": None, "connect": "connect.py"}
 SKILLS = os.environ.get("AITE_SKILLS") or os.path.join(os.path.expanduser("~"), ".claude", "skills")
 DOCS = {"agents": os.path.join(HERE, "AGENTS.md"), "readme": os.path.join(HERE, "README.md"),
         "reference": os.path.join(HERE, "REFERENCE.md"), "safari": os.path.join(HERE, "..", "safari", "README.md"),
@@ -32,6 +33,7 @@ USAGE = """usage: aite [KEY=VALUE ...] TOOL ARGS        (KEY=VALUE sets a variab
   aite hand ARGS      sign-in windows (open, status, park, run, list, close)
   aite py SCRIPT      any Python script with the pipeline's Python (skill scripts)
   aite cdp ARGS       iPhone Safari CDP (safari/cdp.ps1)          aite desk ARGS  the automation desktop
+  aite connect [URL]  sign a Claude connector in through this stack's Chrome, hand it to this stack's Claude app
   aite doc NAME [HEADING]   docs: agents, readme, reference, safari, tooling"""
 
 

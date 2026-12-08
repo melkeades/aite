@@ -1,0 +1,16 @@
+#!/bin/sh
+# WSL default browser (install-wsl.sh). A Claude connector sign-in (an oauth/authorize URL that returns to
+# claude.ai/api/mcp/auth_callback) goes to `aite connect`, which runs it in this distro's stack Chrome (the corp
+# automation Chrome, where the Webflow sign-in lives) and hands the result to the Claude app here. Every other link
+# opens in Linux Chrome as before. Log: ~/.cache/aite/connect.log
+# The pattern is connect.py's AUTHORIZE: keep the two the same.
+signin='^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?/authorize\?([^#[:space:]]*&)?redirect_uri=https%3A%2F%2Fclaude\.ai%2Fapi%2Fmcp%2Fauth_callback(&[^[:space:]]*)?$'
+for u in "$@"; do
+  if printf '%s\n' "$u" | grep -Eq "$signin"; then
+    mkdir -p "$HOME/.cache/aite"
+    date >> "$HOME/.cache/aite/connect.log"
+    setsid aite connect "$u" >> "$HOME/.cache/aite/connect.log" 2>&1 < /dev/null &
+    exit 0
+  fi
+done
+exec /usr/bin/google-chrome-stable "$@"
